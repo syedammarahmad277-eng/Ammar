@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Snake & Ladder Deluxe</title>
+
+<style>
+body {
+    margin: 0;
+    font-family: 'Segoe UI', sans-serif;
+    background: linear-gradient(135deg, #89f7fe, #66a6ff);
+    text-align: center;
+}
+
+.container {
+    margin-top: 20px;
+    background: rgba(255,255,255,0.9);
+    display: inline-block;
+    padding: 20px;
+    border-radius: 20px;
+    box-shadow: 0 15px 40px rgba(0,0,0,0.2);
+}
+
+h2 {
+    margin-bottom: 10px;
+}
+
+#status {
+    font-size: 18px;
+    margin: 10px;
+    font-weight: bold;
+}
+
+#dice {
+    font-size: 26px;
+    margin: 10px;
+}
+
+canvas {
+    border-radius: 15px;
+    box-shadow: inset 0 0 20px rgba(0,0,0,0.15);
+}
+
+button {
+    padding: 12px 30px;
+    font-size: 18px;
+    border: none;
+    border-radius: 40px;
+    background: linear-gradient(45deg, #4a90e2, #357ABD);
+    color: white;
+    cursor: pointer;
+}
+button:disabled {
+    background: #aaa;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+    <h2>🐍 Snake & Ladder Deluxe 🪜</h2>
+    <div id="status">Your Turn 🎮</div>
+    <div id="dice">🎲 -</div>
+    <canvas id="board" width="600" height="600"></canvas><br><br>
+    <button id="rollBtn" onclick="playTurn()">Roll Dice 🎲</button>
+</div>
+
+<script>
+const canvas = document.getElementById("board");
+const ctx = canvas.getContext("2d");
+const size = 10;
+const cellSize = canvas.width / size;
+
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+// 🔊 sounds
+function playSnakeSound() {
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(400, audioCtx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(80, audioCtx.currentTime + 0.6);
+    g.gain.setValueAtTime(0.2, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.6);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + 0.6);
+}
+
+function playWinSound() {
+    [262,330,392,523,659,784].forEach((f,i)=>{
+        let o=audioCtx.createOscillator(),g=audioCtx.createGain();
+        o.type="triangle"; o.frequency.value=f;
+        g.gain.setValueAtTime(0.25,audioCtx.currentTime+i*0.1);
+        g.gain.exponentialRampToValueAtTime(0.01,audioCtx.currentTime+i*0.1+0.6);
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(audioCtx.currentTime+i*0.1);
+        o.stop(audioCtx.currentTime+i*0.1+0.6);
+    });
+}
+
+// players
+let p1={pos:1,visual:1,color:"#4a90e2"};
+let cpu={pos:1,visual:1,color:"#e67e22"};
+let moving=false,gameOver=false;
+
+// snakes & ladders
+const portals={
+2:38,7:14,8:31,15:26,21:42,28:84,51:67,71:91,78:98,
+16:6,46:25,49:11,62:19,64:60,74:53,89:68,95:75,99:80
+};
+
+function getCoords(pos){
+    let r=Math.floor((pos-1)/size);
+    let c=(pos-1)%size;
+    if(r%2===1) c=size-1-c;
+    return {
+        x:c*cellSize+cellSize/2,
+        y:canvas.height-(r*cellSize+cellSize/2)
+    };
+}
+
+// 🎨 DRAW BOARD
+function drawBoard(){
+    // gradient base
+    let g=ctx.createLinearGradient(0,0,600,600);
+    g.addColorStop(0,"#ffffff");
+    g.addColorStop(1,"#c3dafe");
+    ctx.fillStyle=g;
+    ctx.fillRect(0,0,600,600);
+
+    // cells
+    for(let i=1;i<=100;i++){
+        let c=getCoords(i);
+        ctx.fillStyle=(i%2)? "#f8fbff":"#e6efff";
+        ctx.fillRect(c.x-30,c.y-30,60,60);
+
+        ctx.fillStyle="#555";
+        ctx.font="bold 12px Arial";
+        ctx.fillText(i,c.x-25,c.y-15);
+    }
+
+    drawPortals();
+
+    p1.visual+=(p1.pos-p1.visual)*0.2;
+    cpu.visual+=(cpu.pos-cpu.visual)*0.2;
+
+    drawPlayer(p1,-10);
+    drawPlayer(cpu,10);
+
+    requestAnimationFrame(drawBoard);
+}
+
+// 🪜 ladders + 🐍 snakes
+function drawPortals(){
+    for(let s in portals){
+        let from=getCoords(parseInt(s));
+        let to=getCoords(portals[s]);
+
+        if(portals[s]>s){
+            // ladder wood style
+            let dx=to.x-from.x, dy=to.y-from.y;
+            let len=Math.sqrt(dx*dx+dy*dy);
+            let nx=dx/len, ny=dy/len;
+            let px=-ny, py=nx;
+            let w=10;
+
+            ctx.strokeStyle="#8B5A2B";
+            ctx.lineWidth=6;
+
+            ctx.beginPath();
+            ctx.moveTo(from.x+px*w,from.y+py*w);
+            ctx.lineTo(to.x+px*w,to.y+py*w);
+            ctx.moveTo(from.x-px*w,from.y-py*w);
+            ctx.lineTo(to.x-px*w,to.y-py*w);
+            ctx.stroke();
+
+            let steps=Math.floor(len/20);
+            for(let i=0;i<=steps;i++){
+                let t=i/steps;
+                let x=from.x+dx*t, y=from.y+dy*t;
+                ctx.beginPath();
+                ctx.moveTo(x+px*w,y+py*w);
+                ctx.lineTo(x-px*w,y-py*w);
+                ctx.stroke();
+            }
+
+        } else {
+            // snake gradient body
+            let grad=ctx.createLinearGradient(from.x,from.y,to.x,to.y);
+            grad.addColorStop(0,"#ff4e50");
+            grad.addColorStop(1,"#8e0e00");
+
+            ctx.strokeStyle=grad;
+            ctx.lineWidth=8;
+
+            ctx.beginPath();
+            ctx.moveTo(from.x,from.y);
+            ctx.bezierCurveTo(from.x+40,from.y,to.x-40,to.y,to.x,to.y);
+            ctx.stroke();
+        }
+    }
+}
+
+// 🎮 player
+function drawPlayer(p,offset){
+    let c=getCoords(p.visual);
+
+    // glow
+    let grad=ctx.createRadialGradient(c.x,c.y,2,c.x,c.y,15);
+    grad.addColorStop(0,"#fff");
+    grad.addColorStop(1,p.color);
+
+    ctx.fillStyle=grad;
+    ctx.beginPath();
+    ctx.arc(c.x+offset,c.y,12,0,Math.PI*2);
+    ctx.fill();
+}
+
+// 🎲 game
+async function playTurn(){
+    if(moving||gameOver) return;
+    if(audioCtx.state==="suspended") audioCtx.resume();
+
+    moving=true;
+    rollBtn.disabled=true;
+
+    let r=Math.floor(Math.random()*6)+1;
+    dice.innerText="🎲 "+r;
+
+    await move(p1,r);
+    if(win(p1,"You")) return;
+
+    await sleep(700);
+
+    let cr=Math.floor(Math.random()*6)+1;
+    dice.innerText="CPU 🎲 "+cr;
+
+    await move(cpu,cr);
+    if(win(cpu,"CPU")) return;
+
+    moving=false;
+    rollBtn.disabled=false;
+    status.innerText="Your Turn 🎮";
+}
+
+async function move(p,r){
+    for(let i=0;i<r;i++){
+        if(p.pos<100){
+            p.pos++;
+            await sleep(120);
+        }
+    }
+
+    if(portals[p.pos]){
+        let snake=portals[p.pos]<p.pos;
+        status.innerText=snake?"🐍 Snake Bite!":"🪜 Ladder!";
+        if(snake) playSnakeSound();
+        await sleep(400);
+        p.pos=portals[p.pos];
+    }
+}
+
+function win(p,name){
+    if(p.pos>=100){
+        status.innerText="🎉 "+name+" Wins!";
+        playWinSound();
+        gameOver=true;
+        return true;
+    }
+    return false;
+}
+
+function sleep(ms){return new Promise(r=>setTimeout(r,ms));}
+
+drawBoard();
+</script>
+
+</body>
+</html>
